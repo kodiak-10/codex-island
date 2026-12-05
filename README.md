@@ -6,7 +6,7 @@
 
 把下面这句话发给有本机权限的 Codex。
 
-> 请下载 https://raw.githubusercontent.com/kodiak-10/codex-island/main/Install-Codex-Island.sh，先用 bash 运行脚本的 `--check` 校验，再运行脚本，把 Codex 灵动岛安装到我的 Mac 并打开。
+> 请下载 <https://raw.githubusercontent.com/kodiak-10/codex-island/main/Install-Codex-Island.sh> ，先用 bash 运行脚本的 `--check` 校验，再运行脚本，把 Codex 灵动岛安装到我的 Mac 并打开。
 
 首次启动如出现 macOS 或 Codex 的确认提示，请在本机处理。安装目标是个人「应用程序」文件夹。
 
