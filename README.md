@@ -3,7 +3,7 @@
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-007ACC?logo=apple&logoColor=white)
 ![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-arm64-3B7A57)
 ![SwiftUI + AppKit](https://img.shields.io/badge/Swift-SwiftUI%20%2B%20AppKit-F05138?logo=swift&logoColor=white)
-![Version 1.7](https://img.shields.io/badge/版本-v1.7-7960B8)
+![Version 1.8.3](https://img.shields.io/badge/版本-v1.8.3-7960B8)
 
 **把 Codex 的任务进度放到 MacBook 的刘海旁。**
 
@@ -18,7 +18,7 @@
 | 项目 | 已验证 |
 | --- | --- |
 | 本机环境 | MacBook Air · Apple M3 · macOS 26.5.1 |
-| 桌面交互 | 刘海贴合、工作台展开和收起、空闲扫雪 |
+| 桌面交互 | 刘海贴合、宽高实机调节、工作台展开和收起、空闲扫雪 |
 | 任务状态 | 当前 Work 会话显示、任务完成清雪的状态测试 |
 | 自动上线 | 退出灵动岛后再次打开 ChatGPT，启动助手成功唤起灵动岛 |
 
@@ -27,11 +27,11 @@
 ## ✨ 核心功能
 
 - **刘海工作台**  
-  收起时贴合实体刘海，点击向下展开任务列表。无刘海的显示器会把岛放在菜单栏下方。
+  收起时贴合实体刘海，点击展开任务列表。设置中可预览和调整收起后的实际宽高。无刘海的显示器会把岛放在菜单栏下方。
 - **任务状态同步**  
-  每秒查看本机的 Codex 会话、ChatGPT 桌面端记录的 Work 任务状态和进度文件。展开后可查看任务名称和更新时间。
+  每秒查看本机的 Codex 会话、ChatGPT 桌面端记录的 Work 状态和对话事件，以及进度文件。展开后可查看任务名称和更新时间。ChatGPT 未提供本地开始事件的对话可能延迟显示进行中。
 - **圣诞积雪与铲雪车**  
-  空闲时也会飘雪，小车隔一会儿出来扫一趟。任务运行时小车往返扫雪，收到完成状态后扫清余雪，右侧雪糕筒变成小路障。
+  圣诞主题左侧常驻小雪人，旁边的小圆点显示任务状态。空闲时也会飘雪，小车隔一会儿出来扫一趟。任务完成后，小车扫清底边，积雪滚成雪球撞倒右侧路障。多个任务接连完成时，动画依次播放。
 - **悬停反馈**  
   鼠标移入时灵动岛会轻轻弹动并放大。实体触感由 macOS 支持的触控设备提供。
 - **随 ChatGPT 或 Codex 启动**  
@@ -82,4 +82,4 @@ bash build.sh
 | [Codex-Island-Skill.zip](https://github.com/kodiak-10/codex-island/blob/main/Codex-Island-Skill.zip) | Skill 入口、安装脚本和应用包 |
 | `CodexIsland-AutoStart/Source/` | 应用包内的 Swift 源码与构建脚本 |
 
-安装脚本 SHA-256 为 `a1680b149a706945a8714f7ea0110fc8b4f8a487b6202f5510840ebf0c69da28`。
+安装脚本 SHA-256 为 `3507d7d059d236ece847fa8653f29c52ef5e3c604834a2ef3465343ba2de5881`。
