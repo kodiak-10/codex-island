@@ -1,0 +1,40 @@
+#!/bin/bash
+set -euo pipefail
+
+if [[ $# != 4 ]]; then
+  echo "用法: island-progress <任务ID> <running|waiting|done|stopped|unknown> <标题> <进度说明>" >&2
+  exit 2
+fi
+
+exec python3 - "$@" <<'PY'
+import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+task, phase, title, detail = sys.argv[1:]
+if not task or not title or phase not in {"running", "waiting", "done", "stopped", "unknown"}:
+    sys.exit("请填写任务 ID、有效状态和标题")
+
+default = Path.home() / "Library/Application Support/CodexIsland/Progress"
+folder = Path(os.environ.get("CODEX_ISLAND_PROGRESS", default)).expanduser()
+folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+name = hashlib.sha256(task.encode()).hexdigest() + ".json"
+entry = {
+    "id": task[:160],
+    "phase": phase,
+    "title": title[:240],
+    "detail": detail[:480],
+    "changed": datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat(),
+}
+with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=folder, delete=False) as stream:
+    pending = Path(stream.name)
+    json.dump(entry, stream, ensure_ascii=False)
+try:
+    os.replace(pending, folder / name)
+finally:
+    pending.unlink(missing_ok=True)
+PY

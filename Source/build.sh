@@ -1,0 +1,27 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+output="${1:-$PWD/dist}"
+temp_build="$(mktemp -d)"
+trap 'rm -rf "$temp_build"' EXIT
+app="$temp_build/CodexIsland.app"
+module_cache="$temp_build/modules"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Library/LaunchAgents"
+cp local.kodiak.codex-island.watcher.plist "$app/Contents/Library/LaunchAgents/"
+MACOSX_DEPLOYMENT_TARGET=14.0 CLANG_MODULE_CACHE_PATH="$module_cache" xcrun swiftc -module-cache-path "$module_cache" -O HostWatcher.swift -framework AppKit -o "$app/Contents/Helpers/CodexIslandWatcher"
+cp Info.plist "$app/Contents/Info.plist"
+MACOSX_DEPLOYMENT_TARGET=14.0 CLANG_MODULE_CACHE_PATH="$module_cache" xcrun swiftc -module-cache-path "$module_cache" -O Monitor.swift DesktopActivity.swift Winter.swift main.swift -framework SwiftUI -framework AppKit -framework ServiceManagement -lsqlite3 -o "$app/Contents/MacOS/CodexIsland"
+/usr/bin/xattr -cr "$app"
+/usr/bin/codesign --force --sign - "$app/Contents/Helpers/CodexIslandWatcher"
+/usr/bin/codesign --force --sign - "$app"
+/usr/bin/codesign --verify --strict "$app"
+mkdir -p "$output"
+/usr/bin/ditto --norsrc --noextattr "$app" "$output/CodexIsland.app"
+
+watcher="$temp_build/CodexIslandWatcher.app"
+mkdir -p "$watcher/Contents/MacOS"
+cp WatcherInfo.plist "$watcher/Contents/Info.plist"
+MACOSX_DEPLOYMENT_TARGET=14.0 CLANG_MODULE_CACHE_PATH="$module_cache" xcrun swiftc -module-cache-path "$module_cache" -D LOGIN_APP -O HostWatcher.swift -framework AppKit -framework ServiceManagement -o "$watcher/Contents/MacOS/CodexIslandWatcher"
+/usr/bin/codesign --force --sign - "$watcher"
+/usr/bin/codesign --verify --strict "$watcher"
+/usr/bin/ditto --norsrc --noextattr "$watcher" "$output/CodexIslandWatcher.app"
