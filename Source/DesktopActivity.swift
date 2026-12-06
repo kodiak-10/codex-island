@@ -10,6 +10,7 @@ final class DesktopActivity {
 
     private let root: URL
     private let clock = ISO8601DateFormatter()
+    private let activityLifetime: TimeInterval = 2700
     private var journals: [URL: Journal] = [:]
     private var events: [String: TaskEntry] = [:]
     private var observedTurns: [String: Date] = [:]
@@ -37,7 +38,7 @@ final class DesktopActivity {
                   let size = attrs[.size] as? NSNumber else { return nil }
             let identity = (attrs[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
             return (url, modified, size.uint64Value, identity)
-        }.filter { now.timeIntervalSince($0.1) < 1200 }
+        }.filter { now.timeIntervalSince($0.1) < activityLifetime }
          .sorted { $0.1 > $1.1 }.prefix(12)
 
         let paths = Set(candidates.map { $0.0 })
@@ -68,18 +69,22 @@ final class DesktopActivity {
                                         pending: data.count < 32_768 ? data : Data(), identity: identity)
             } catch {}
         }
-        events = events.filter { now.timeIntervalSince($0.value.changed) < ($0.value.phase == .running ? 1200 : 180) }
-        observedTurns = observedTurns.filter { now.timeIntervalSince($0.value) < 1200 }
+        events = events.filter { now.timeIntervalSince($0.value.changed) < ($0.value.phase == .running ? activityLifetime : 180) }
+        observedTurns = observedTurns.filter { now.timeIntervalSince($0.value) < activityLifetime }
         return Array(events.values)
     }
 
     func ingest(_ line: String, now: Date) {
         let complete = line.contains("[desktop-notifications] received turn-complete conversationId=")
+        let acceptedStart = line.contains("[AppServerConnection] response_routed ")
+            && field("method", in: line) == "turn/start"
+            && field("hadPending", in: line) == "true"
+            && field("errorCode", in: line) == "null"
         let refetch = line.contains("chatgpt_conversation_refetch_completed asyncStatus=")
         let activeRefetch = line.contains("chatgpt_conversation_refetch_started ")
             && field("statusBefore", in: line) == "active"
-        guard complete || refetch || activeRefetch, let time = line.split(separator: " ").first,
-              let date = clock.date(from: String(time)), now.timeIntervalSince(date) < (complete ? 180 : 1200),
+        guard complete || acceptedStart || refetch || activeRefetch, let time = line.split(separator: " ").first,
+              let date = clock.date(from: String(time)), now.timeIntervalSince(date) < (complete ? 180 : activityLifetime),
               date.timeIntervalSince(now) < 5,
               let id = field("conversationId", in: line), UUID(uuidString: id) != nil else { return }
         if complete, let turn = field("turnId", in: line) {
@@ -92,7 +97,7 @@ final class DesktopActivity {
         let statusAfter = field("statusAfter", in: line)
         if complete || asyncStatus == "4" {
             phase = .done
-        } else if activeRefetch || statusAfter == "active" || asyncStatus == "3" {
+        } else if acceptedStart || activeRefetch || statusAfter == "active" || asyncStatus == "3" {
             phase = .running
         } else if previous?.phase == .running && statusAfter == "error" {
             phase = .stopped

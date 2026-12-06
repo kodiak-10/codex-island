@@ -39,6 +39,8 @@ final class IslandModel: ObservableObject {
     @Published var allDisplays = false { didSet { save("allDisplays", allDisplays) } }
     @Published var enabled = true
     @Published var haptics = true { didSet { save("haptics", haptics) } }
+    @Published var approvalCardsEnabled = false { didSet { save("approvalCards", approvalCardsEnabled) } }
+    @Published var approvalAccessGranted = false
     @Published var theme = IslandTheme.christmas { didSet { save("theme", theme.rawValue) } }
     static let defaultWidth = 232.0
     static let defaultHeight = 30.0
@@ -54,6 +56,7 @@ final class IslandModel: ObservableObject {
         tasks.first { $0.phase == .done && Date().timeIntervalSince($0.changed) < 180 }
     }
     var selected: TaskEntry? { foreground ?? recent }
+    var feedbackPhase: Phase? { foreground?.phase ?? (snowWork.isFinished ? .done : nil) }
 
     init() {
         let defaults = UserDefaults.standard
@@ -64,6 +67,7 @@ final class IslandModel: ObservableObject {
         showIdle = defaults.bool(forKey: "idle")
         allDisplays = defaults.bool(forKey: "allDisplays")
         haptics = defaults.bool(forKey: "haptics")
+        approvalCardsEnabled = defaults.bool(forKey: "approvalCards")
         theme = IslandTheme(rawValue: defaults.string(forKey: "theme") ?? "") ?? .christmas
         width = defaults.double(forKey: "compactWidth")
         height = defaults.double(forKey: "compactHeight")
@@ -164,12 +168,6 @@ struct IslandView: View {
     private var accent: Color { model.theme.accent }
     private var winter: Bool { model.theme == .christmas }
     private var radius: CGFloat { expanded ? 24 : min(21, layout.headerHeight / 2) }
-    private var feedbackPhase: Phase? {
-        if model.waiting > 0 { return .waiting }
-        if model.snowWork.isFinished { return .done }
-        return model.foreground?.phase
-    }
-
     var body: some View {
         let allowsMotion = !reduceMotion
         let topRadius = layout.attachesToNotch ? 0 : radius
@@ -201,7 +199,7 @@ struct IslandView: View {
             }
         }
         .overlay {
-            if !expanded, let phase = feedbackPhase {
+            if !expanded, let phase = model.feedbackPhase {
                 IslandStatusFeedback(phase: phase, work: model.snowWork, shape: shape,
                                      moving: allowsMotion, compact: layout.attachesToNotch)
                     .allowsHitTesting(false)
@@ -292,7 +290,7 @@ struct IslandView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(expanded ? "收起任务工作台" : "展开任务工作台")
-        .accessibilityValue(feedbackPhase?.label ?? task?.phase.label ?? "空闲")
+        .accessibilityValue(model.feedbackPhase?.label ?? task?.phase.label ?? "空闲")
     }
 
     private var dashboard: some View {
@@ -389,6 +387,19 @@ struct IslandView: View {
                 Toggle("空闲时显示", isOn: $model.showIdle)
                 Toggle("所有显示器", isOn: $model.allDisplays)
                 Toggle("触控设备震动（硬件支持时）", isOn: $model.haptics)
+                Toggle("识别 ChatGPT 和 Codex 的审批卡片", isOn: $model.approvalCardsEnabled)
+                if model.approvalCardsEnabled && !model.approvalAccessGranted {
+                    Button("打开辅助功能设置") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Phase.waiting.tint)
+                    Text("在「隐私与安全性 → 辅助功能」里允许 Codex 灵动岛读取审批按钮状态。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
                 if !model.companionStatus.isEmpty {
                     Text(model.companionStatus)
                         .font(.system(size: 11))
@@ -464,7 +475,7 @@ private struct IslandStatusFeedback: View {
     private var label: String {
         guard compact else { return phase.label }
         switch phase {
-        case .running: return "运行"
+        case .running: return "进行"
         case .done: return "完成"
         case .waiting: return "待确认"
         default: return phase.label
@@ -656,8 +667,11 @@ final class IslandController: NSObject, NSApplicationDelegate {
         guard !loading else { return }
         loading = true
         let monitor = monitor
+        let checkCards = model.approvalCardsEnabled
+        let accessGranted = checkCards && ApprovalCards.canReadCards
+        if model.approvalAccessGranted != accessGranted { model.approvalAccessGranted = accessGranted }
         queue.async { [weak self] in
-            let snapshot = monitor.snapshot()
+            let snapshot = monitor.snapshot(approvalCardsEnabled: accessGranted)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.model.accept(snapshot)
@@ -763,7 +777,9 @@ final class IslandController: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openCodex() {
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex")
+        let approvalHost = model.foreground?.id
+        let chat = approvalHost == "approval-card-com.openai.chat"
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: chat ? "com.openai.chat" : "com.openai.codex")
             ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.chat") {
             NSWorkspace.shared.openApplication(at: url, configuration: .init())
         }
@@ -853,6 +869,13 @@ if CommandLine.arguments.contains("--check-sweep") {
     log.ingest("\(start) info [electron-message-handler] chatgpt_conversation_refetch_completed asyncStatus=3 conversationId=\(second) statusAfter=active", now: now)
     log.ingest("\(finish) info [electron-message-handler] chatgpt_conversation_refetch_completed asyncStatus=null conversationId=\(second) statusAfter=error", now: now)
     precondition(log.snapshot(now: now).contains(where: { $0.id == second && $0.phase == .stopped }))
+    let background = "f75e833a-5e68-4322-ae04-d4f63b2ede34"
+    let rejected = "25329b38-e836-4e74-9bcd-cc068a3f2410"
+    let response = "\(start) info [AppServerConnection] response_routed broadcastFallback=false"
+    log.ingest("\(response) conversationId=\(background) errorCode=null hadPending=true method=turn/start", now: now)
+    log.ingest("\(response) conversationId=\(rejected) errorCode=-32603 hadPending=true method=turn/start", now: now)
+    precondition(log.snapshot(now: now).contains(where: { $0.id == background && $0.phase == .running }))
+    precondition(!log.snapshot(now: now).contains(where: { $0.id == rejected }))
     print("desktop-events=ok turn start, readable completion, duplicate rejection")
 } else if CommandLine.arguments.contains("--check-pending") {
     let stamp = "2026-12-06T06:00:00Z"
@@ -873,6 +896,37 @@ if CommandLine.arguments.contains("--check-sweep") {
     precondition(phase([start, request, question, answer, content]) == .running)
     precondition(phase([start, request, done]) == .done)
     print("pending=ok permission, user input, resolution and completion")
+} else if CommandLine.arguments.contains("--check-background-turn") {
+    let now = Date()
+    let clock = ISO8601DateFormatter()
+    clock.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let stamp = clock.string(from: now.addingTimeInterval(-1))
+    let folder = FileManager.default.temporaryDirectory
+    let monitor = Monitor(root: folder, feedFolder: folder)
+    let tool = #"{"timestamp":"\#(stamp)","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"one"}}"#
+    let done = #"{"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"task_complete"}}"#
+    let tail = Data(tool.utf8).split(separator: 10).reversed()
+    precondition(monitor.parse(lines: tail, now: now)?.0 == .running)
+    precondition(monitor.parse(lines: tail, now: now.addingTimeInterval(121))?.0 == .unknown)
+    precondition(monitor.parse(lines: Data("\(tool)\n\(done)".utf8).split(separator: 10).reversed(), now: now)?.0 == .done)
+    MainActor.assumeIsolated {
+        let model = IslandModel()
+        let finished = TaskEntry(id: "finished", title: "Finished", detail: "", phase: .done, changed: now, source: "Test")
+        let running = TaskEntry(id: "background", title: "Background", detail: "", phase: .running, changed: now, source: "Test")
+        model.accept(Snapshot(tasks: [finished], connected: true, workConnected: false), now: now)
+        precondition(model.feedbackPhase == .done)
+        model.accept(Snapshot(tasks: [running, finished], connected: true, workConnected: false), now: now)
+        precondition(model.feedbackPhase == .running)
+    }
+    print("background-turn=ok incomplete tail, expiry, completion and visible running badge")
+} else if CommandLine.arguments.contains("--check-approval-cards") {
+    precondition(ApprovalCards.matches(["Allow once", "Deny"]))
+    precondition(ApprovalCards.matches(["Allow this conversation"]))
+    precondition(ApprovalCards.matches(["本次允许", "拒绝"]))
+    precondition(!ApprovalCards.matches(["Open", "Cancel"]))
+    precondition(!ApprovalCards.matches(["Approve for me", "Deny"]))
+    precondition(ApprovalCards().snapshot(enabled: false).isEmpty)
+    print("approval-cards=ok enabled controls, Chinese and English labels, unrelated dialogs and opt-out")
 } else if CommandLine.arguments.contains("--check-layout") {
     let displaySizes: [(CGRect, CGFloat)] = [
         (CGRect(x: 0, y: 0, width: 1440, height: 900), 0),

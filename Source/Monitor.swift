@@ -54,6 +54,7 @@ final class Monitor: @unchecked Sendable {
     private var previousWork: [String: TaskEntry] = [:]
     private var previousUnread: Set<String>?
     private let desktopActivity = DesktopActivity()
+    private let approvalCards = ApprovalCards()
     private var cache: [String: (Date, UInt64, (Phase, String, Date)?)] = [:]
 
     init(root: URL, feedFolder: URL) {
@@ -78,14 +79,25 @@ final class Monitor: @unchecked Sendable {
         }.max { $0.0 < $1.0 }.map { root.appendingPathComponent($0.1) }
     }
 
-    func snapshot() -> Snapshot {
+    func snapshot(approvalCardsEnabled: Bool = false) -> Snapshot {
         let local = readLocal()
         var byID = Dictionary(uniqueKeysWithValues: (local ?? []).map { ($0.id, $0) })
         let work = readWork()
         let desktop = desktopActivity.snapshot()
-        for task in (work ?? []) + desktop + readFeeds() {
+        for task in (work ?? []) + readFeeds() + approvalCards.snapshot(enabled: approvalCardsEnabled) {
             if let prior = byID[task.id], prior.changed > task.changed { continue }
             byID[task.id] = task
+        }
+        for task in desktop {
+            guard let prior = byID[task.id] else {
+                byID[task.id] = task
+                continue
+            }
+            if prior.changed > task.changed && prior.phase != .unknown { continue }
+            if prior.phase == .done && task.phase == .done
+                && abs(prior.changed.timeIntervalSince(task.changed)) < 2 { continue }
+            byID[task.id] = TaskEntry(id: task.id, title: prior.title, detail: task.detail,
+                                      phase: task.phase, changed: task.changed, source: prior.source)
         }
         let tasks = byID.values.sorted {
             if $0.phase.priority != $1.phase.priority { return $0.phase.priority < $1.phase.priority }
@@ -225,7 +237,7 @@ final class Monitor: @unchecked Sendable {
         return value
     }
 
-    func parse<S: Sequence>(lines: S) -> (Phase, String, Date)? where S.Element == Data.SubSequence {
+    func parse<S: Sequence>(lines: S, now: Date = Date()) -> (Phase, String, Date)? where S.Element == Data.SubSequence {
         var activity: (String, Date)?
         var answeredCalls = Set<String>()
         for line in lines {
@@ -246,6 +258,8 @@ final class Monitor: @unchecked Sendable {
                     if activity == nil, let message = payload["message"] as? String {
                         activity = (clean(message), date)
                     }
+                case "token_count":
+                    if activity == nil { activity = ("正在处理任务", date) }
                 default: break
                 }
             }
@@ -263,16 +277,25 @@ final class Monitor: @unchecked Sendable {
                 }
             }
             if category == "response_item", activity == nil {
-                if kind == "function_call" || kind == "custom_tool_call" {
+                switch kind {
+                case "function_call", "custom_tool_call", "function_call_output", "custom_tool_call_output":
                     activity = ("正在调用工具", date)
-                } else if kind == "message", (payload["phase"] as? String) == "commentary",
-                          let content = payload["content"] as? [[String: Any]],
+                case "reasoning":
+                    activity = ("正在处理任务", date)
+                case "message" where (payload["phase"] as? String) == "commentary":
+                    if let content = payload["content"] as? [[String: Any]],
                           let message = content.compactMap({ $0["text"] as? String }).first {
-                    activity = (clean(message), date)
+                        activity = (clean(message), date)
+                    }
+                default: break
                 }
             }
         }
-        return activity.map { (.unknown, $0.0, $0.1) }
+        // Large rollouts can push the start record outside the read window.
+        return activity.map { detail, changed in
+            let age = now.timeIntervalSince(changed)
+            return (age >= -5 && age < 120 ? .running : .unknown, detail, changed)
+        }
     }
 
     private func readFeeds() -> [TaskEntry] {
